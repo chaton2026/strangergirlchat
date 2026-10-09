@@ -1,114 +1,179 @@
 // --- CONFIGURATION ---
 const firebaseConfig = {
-    databaseURL: "https://strangerchat-1ae52-default-rtdb.firebaseio.com/" 
+    databaseURL: "https://strangerchat-1ae52-default-rtdb.firebaseio.com/"
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
 
+const AI_API_URL = 'https://stranger-chat-ai.sujaykumar20192019.workers.dev/';
+const WAIT_FOR_HUMAN_MS = 8000;
+const SLOT_STALE_MS = 30000;
+const MAX_MESSAGE_LEN = 500;
+const MIN_SEND_GAP_MS = 400;
+
+const userId = "user_" + Math.floor(Math.random() * 1e9);
+const AI_PERSONAS = ["Aanya", "Riya", "Zara"];
+
+let session = 0;              // bumps on every new search; stale callbacks check it
 let currentRoomId = null;
-let userId = "user_" + Math.floor(Math.random() * 1000000);
 let isAI = false;
-let chatHistory = []; 
+let chatHistory = [];
 let replyInProgress = false;
+let aiTimer = null;
+let detachers = [];           // functions that remove Firebase listeners
+let lastSendAt = 0;
 
 const chatBox = document.getElementById('chatBox');
 const userInput = document.getElementById('userInput');
 const statusText = document.getElementById('statusText');
 const girlNameDisplay = document.getElementById('girlName');
 
-// --- MATCHING LOGIC ---
-function findMatch() {
-    // Cleanup old room data before finding new match
-    if (currentRoomId && !isAI) {
-        db.ref('rooms/' + currentRoomId).remove(); 
-        db.ref('rooms/' + currentRoomId).off();
+// --- AGE GATE (replace with a proper modal + terms link later) ---
+function ageGate() {
+    try {
+        if (localStorage.getItem('ageOk') === 'yes') return true;
+    } catch (e) { /* storage blocked */ }
+    const ok = confirm("Stranger Chat is for adults (18+). Messages with strangers are not private, and you may be matched with an AI. Are you 18 or older and do you agree to be respectful?");
+    if (ok) {
+        try { localStorage.setItem('ageOk', 'yes'); } catch (e) {}
     }
-    db.ref('waiting_room/' + userId).remove();
-    
+    return ok;
+}
+
+// --- HELPERS ---
+function cleanup() {
+    clearTimeout(aiTimer);
+    aiTimer = null;
+    detachers.forEach(fn => { try { fn(); } catch (e) {} });
+    detachers = [];
+}
+
+function listen(ref, event, cb) {
+    ref.on(event, cb);
+    detachers.push(() => ref.off(event, cb));
+}
+
+function leaveRoom() {
+    if (currentRoomId && !isAI) {
+        const roomRef = db.ref('rooms/' + currentRoomId);
+        roomRef.child('left/' + userId).set(true);
+        // whoever is left removes the room shortly after
+        setTimeout(() => roomRef.remove(), 5000);
+    }
+    db.ref('waiting_room/slot').transaction(cur => (cur && cur.id === userId) ? null : cur);
+}
+
+function resetUI() {
     chatBox.innerHTML = '';
     chatHistory = [];
     isAI = false;
     currentRoomId = null;
-    statusText.innerText = "Searching for someone...";
+    replyInProgress = false;
+    userInput.disabled = false;
     girlNameDisplay.innerText = "Stranger";
+}
 
-    const waitingRef = db.ref('waiting_room');
+// --- MATCHING (uses a transaction so two people never claim the same peer) ---
+function findMatch() {
+    if (!ageGate()) {
+        statusText.innerText = "You must be 18+ to use this site.";
+        return;
+    }
 
-    waitingRef.once('value', snapshot => {
-        const users = snapshot.val();
-        let peerId = null;
+    const mySession = ++session;
+    cleanup();
+    leaveRoom();
+    resetUI();
+    statusText.innerText = "Looking for someone online...";
 
-        if (users) {
-            peerId = Object.keys(users).find(id => id !== userId);
-        }
+    let seenPeer = null;
+    db.ref('waiting_room/slot').transaction(cur => {
+        const fresh = cur && cur.id !== userId && (Date.now() - cur.t) < SLOT_STALE_MS;
+        seenPeer = fresh ? cur.id : null;
+        return fresh ? null : { id: userId, t: Date.now() };   // claim peer, or become the host
+    }, (err, committed, snap) => {
+        if (mySession !== session) return;
+        if (err || !committed) { statusText.innerText = "Connection problem. Tap Next to retry."; return; }
 
-        if (peerId) {
-            // JOINER MODE
-            currentRoomId = "room_" + peerId;
-            waitingRef.child(peerId).remove(); 
-            startChat(currentRoomId, "Real Human");
+        if (seenPeer && snap.val() === null) {
+            // JOINER: we claimed a waiting person
+            const roomId = "room_" + seenPeer;
+            db.ref('rooms/' + roomId + '/joined').set(true);
+            startChat(roomId, "Stranger", mySession);
         } else {
-            // HOSTER MODE
-            waitingRef.child(userId).set({ status: "waiting" });
-            waitingRef.child(userId).onDisconnect().remove();
-            
-            statusText.innerText = "Waiting for a real person...";
-
-            db.ref('rooms/room_' + userId).on('child_added', snap => {
-                if (!currentRoomId) {
-                    currentRoomId = "room_" + userId;
-                    startChat(currentRoomId, "Real Human");
-                }
+            // HOST: wait for a joiner, fall back to AI (clearly labeled) if nobody comes
+            db.ref('waiting_room/slot').onDisconnect().remove();
+            statusText.innerText = "Waiting for someone to join...";
+            const roomId = "room_" + userId;
+            const joinedRef = db.ref('rooms/' + roomId + '/joined');
+            listen(joinedRef, 'value', snapshot => {
+                if (mySession !== session || currentRoomId) return;
+                if (snapshot.val() === true) startChat(roomId, "Stranger", mySession);
             });
 
-            // AI Fallback after 8 seconds
-            setTimeout(() => {
-                if (!currentRoomId) {
-                    waitingRef.child(userId).remove();
-                    db.ref('rooms/room_' + userId).off();
-                    isAI = true;
-                    const personas = ["Aanya", "Riya", "Zara"];
-                    startChat("ai_" + userId, personas[Math.floor(Math.random() * 3)]);
-                }
-            }, 8000);
+            aiTimer = setTimeout(() => {
+                if (mySession !== session || currentRoomId) return;
+                cleanup();
+                db.ref('waiting_room/slot').transaction(cur => (cur && cur.id === userId) ? null : cur);
+                startAIChat(mySession);
+            }, WAIT_FOR_HUMAN_MS);
         }
     });
 }
 
-function startChat(roomId, name) {
+function startAIChat(mySession) {
+    if (mySession !== session) return;
+    isAI = true;
+    const name = AI_PERSONAS[Math.floor(Math.random() * AI_PERSONAS.length)];
+    currentRoomId = "ai_" + userId;
+    girlNameDisplay.innerText = name + " (AI)";
+    statusText.innerText = "No one else is online right now. You're chatting with an AI.";
+    addMessage("Heads up: I'm an AI, not a real person. Nobody else was online, so I'm happy to chat if you are. Tap Next Stranger to look for a human again.", 'bot');
+    addMessage("hey 🙂 what's up?", 'bot');
+}
+
+function startChat(roomId, name, mySession) {
+    if (mySession !== session) return;
     currentRoomId = roomId;
     girlNameDisplay.innerText = name;
-    statusText.innerText = "Connected!";
-    
-    // Listen for new messages
-    db.ref('rooms/' + roomId).on('child_added', snapshot => {
+    statusText.innerText = "Connected to a real person. Be kind, and don't share personal info.";
+
+    const roomRef = db.ref('rooms/' + roomId);
+
+    listen(roomRef.child('messages'), 'child_added', snapshot => {
+        if (mySession !== session) return;
         const data = snapshot.val();
-        if (data.sender !== userId) {
-            addMessage(data.text, 'bot');
-        }
+        if (data && data.sender !== userId) addMessage(String(data.text).slice(0, MAX_MESSAGE_LEN), 'bot');
     });
 
-    // Listen for the other person leaving
-    db.ref('rooms/' + roomId).on('value', snapshot => {
-        if (snapshot.val() === null && currentRoomId === roomId && !isAI) {
+    listen(roomRef.child('left'), 'value', snapshot => {
+        if (mySession !== session) return;
+        const left = snapshot.val();
+        if (left && Object.keys(left).some(id => id !== userId)) {
             addMessage("Stranger has left the chat.", 'bot');
-            statusText.innerText = "Disconnected";
+            statusText.innerText = "Disconnected. Tap Next Stranger to find someone new.";
             currentRoomId = null;
+            cleanup();
+            setTimeout(() => roomRef.remove(), 5000);
         }
     });
 
-    if (isAI) addMessage("hey..", 'bot');
+    // if this tab closes, tell the other side
+    roomRef.child('left/' + userId).onDisconnect().set(true);
 }
 
+// --- SENDING ---
 async function sendMessage() {
-    const text = userInput.value.trim();
+    const text = userInput.value.trim().slice(0, MAX_MESSAGE_LEN);
     if (!text || !currentRoomId || (isAI && replyInProgress)) return;
+    if (Date.now() - lastSendAt < MIN_SEND_GAP_MS) return;
+    lastSendAt = Date.now();
 
     addMessage(text, 'user');
     userInput.value = '';
 
     if (!isAI) {
-        db.ref('rooms/' + currentRoomId).push({
+        db.ref('rooms/' + currentRoomId + '/messages').push({
             sender: userId,
             text: text,
             timestamp: Date.now()
@@ -119,133 +184,106 @@ async function sendMessage() {
     }
 }
 
+// --- AI REPLIES ---
+// The system prompt now lives in the Worker (not here), so strangers can't use your endpoint
+// with their own instructions. The client only sends the message, persona and recent history.
 async function getAIReply(text) {
+    const mySession = session;
     replyInProgress = true;
     userInput.disabled = true;
     const typing = addMessage("typing…", 'bot typing');
 
-    try {
-        // Primary: external worker that's publicly reachable. Falls back locally if reply is unhelpful.
-        const API_URL = 'https://stranger-chat-ai.sujaykumar20192019.workers.dev/';
-
-        // Use a short timeout and one retry to avoid long hangs on mobile.
-        const fetchWithTimeout = (url, opts = {}, timeout = 8000) => {
-            const controller = new AbortController();
-            const id = setTimeout(() => controller.abort(), timeout);
-            return fetch(url, { ...opts, signal: controller.signal }).finally(() => clearTimeout(id));
-        };
-
-        let response;
+    let reply = '';
+    if (looksLikeCrisis(text)) {
+        reply = "I'm really sorry you're going through this, and I'm glad you said it out loud. I'm an AI, so I can't be the support you deserve right now. Please reach out to someone you trust or a local helpline (in India, Tele-MANAS is 14416). If you might act on these thoughts, please contact emergency services. I'm still here to listen.";
+    } else {
         try {
-            response = await fetchWithTimeout(API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                message: text,
-                persona: girlNameDisplay.innerText,
-                history: chatHistory.slice(-12),
-                instruction: "Reply like a warm, emotionally intelligent real friend. Remember details from the conversation, answer the user's actual question, ask one natural follow-up when appropriate, and avoid generic phrases, repetition, roleplay disclaimers, and one-word replies. Keep it to 1-3 short paragraphs."
-            })
+            const res = await fetchWithTimeout(AI_API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    message: text,
+                    persona: girlNameDisplay.innerText.replace(' (AI)', ''),
+                    history: chatHistory.slice(-12)
+                })
             }, 8000);
-        } catch (err) {
-            // Retry once quickly before giving up
-            try {
-                response = await fetchWithTimeout(API_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        message: text,
-                        persona: girlNameDisplay.innerText,
-                        history: chatHistory.slice(-12),
-                        instruction: "Reply naturally and meaningfully like a real friend. Use the conversation context and ask one relevant follow-up."
-                    })
-                }, 8000);
-            } catch (err2) {
-                throw err2;
-            }
+            if (!res.ok) throw new Error('AI request failed: ' + res.status);
+            const data = await res.json();
+            reply = (data && data.reply) ? String(data.reply).trim() : '';
+        } catch (e) {
+            reply = '';
         }
-        if (!response.ok) throw new Error(`AI request failed: ${response.status}`);
-        const data = await response.json();
-        // If worker returns the known bad placeholder, produce a nicer fallback reply
-        const rawReply = (data && data.reply) ? String(data.reply) : '';
-        if (/phone|hang/i.test(rawReply) || rawReply.trim().length < 3) {
-            const fallback = buildLocalReply(text, girlNameDisplay.innerText, chatHistory);
-            await naturalPause(text, fallback);
-            typing.remove();
-            addMessage(fallback, 'bot');
-            chatHistory.push({ role: "assistant", content: fallback });
-        } else {
-            await naturalPause(text, rawReply);
-            typing.remove();
-            addMessage(rawReply, 'bot');
-            chatHistory.push({ role: "assistant", content: rawReply });
-        }
-    } catch (e) {
-        // Local fallback to avoid showing 'phone hanging'
-        const fallback = buildLocalReply(text, girlNameDisplay.innerText, chatHistory);
-        await naturalPause(text, fallback);
-        typing.remove();
-        addMessage(fallback, 'bot');
-        chatHistory.push({ role: "assistant", content: fallback });
-    } finally {
-        replyInProgress = false;
-        userInput.disabled = false;
-        userInput.focus();
+        if (reply.length < 2) reply = buildLocalReply(text, chatHistory);
     }
+
+    await naturalPause(text, reply);
+    typing.remove();
+    if (mySession === session && isAI) {
+        addMessage(reply, 'bot');
+        chatHistory.push({ role: "assistant", content: reply });
+    }
+    replyInProgress = false;
+    userInput.disabled = false;
+    userInput.focus();
+}
+
+function fetchWithTimeout(url, opts = {}, timeout = 8000) {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), timeout);
+    return fetch(url, { ...opts, signal: controller.signal }).finally(() => clearTimeout(id));
 }
 
 function naturalPause(userText, reply) {
-    // Prevent instant robotic replies without making the chat feel slow.
-    const delay = Math.min(1800, Math.max(650, 350 + (String(reply).length * 12) + (userText.length * 4)));
+    const delay = Math.min(1800, Math.max(650, 350 + String(reply).length * 12 + userText.length * 4));
     return new Promise(resolve => setTimeout(resolve, delay));
 }
 
-function buildLocalReply(message, persona, history = []) {
-    const m = (message || '').toLowerCase();
-    if (!m) return `Hey, I'm here — what do you want to talk about?`;
-
-    if (/^(hi|hello|hey|hiya)\b/.test(m)) {
-        return `Hey! I'm ${persona} 🙂 I'm glad you came by. What has your day been like?`;
-    }
-
-    if (/how are you|how's it going|what are you doing/.test(m)) {
-        return `I'm doing well — a little curious about you, honestly. What are you in the mood to talk about?`;
-    }
-
-    if (/sad|lonely|upset|bad day|stressed|tired/.test(m)) {
-        return `I'm sorry you're feeling that way. You don't have to pretend here — do you want to tell me what happened, or would you rather take your mind off it?`;
-    }
-
-    if (/thank|thanks/.test(m)) {
-        return `Anytime 🙂 I like talking with you. What else is on your mind?`;
-    }
-
-    if (/hobby|music|movie|game|book|travel/.test(m)) {
-        return `That sounds interesting. I like conversations that reveal the little things about someone — what part of that do you enjoy most?`;
-    }
-
-    if (/\?$/.test(m)) {
-        return `That's a thoughtful question. My first instinct is to say yes, but it depends on the details — what made you ask?`;
-    }
-
-    const previousTopic = history
-        .filter(item => item.role === 'user' && item.content !== message)
-        .slice(-1)[0]?.content;
-    if (previousTopic) {
-        return `I get what you mean about “${message}”. Earlier you mentioned “${previousTopic}” too — are those connected?`;
-    }
-
-    return `I hear you. “${message}” sounds like it matters to you — tell me the part you haven't said yet.`;
+function looksLikeCrisis(text) {
+    return /\b(kill myself|suicide|suicidal|end my life|want to die|self[- ]?harm|hurt myself)\b/i.test(text);
 }
 
+// Simple offline fallback. Keeps replies short and varied instead of quoting the user back.
+function buildLocalReply(message) {
+    const m = (message || '').toLowerCase();
+    if (/^(hi|hello|hey|hiya)\b/.test(m)) return "hey! how's your day going?";
+    if (/how are you|how's it going|what are you doing/.test(m)) return "pretty good! just chatting. what about you?";
+    if (/\b(sad|lonely|upset|bad day|stressed|tired)\b/.test(m)) return "that sounds rough. want to talk about it, or would you rather distract yourself a bit?";
+    if (/\b(thank|thanks)\b/.test(m)) return "anytime 🙂";
+    if (/\b(hobby|music|movie|game|book|travel)\b/.test(m)) return "nice, tell me more. what do you like most about it?";
+    const pool = [
+        "haha okay, tell me more",
+        "interesting. what made you think of that?",
+        "hmm, how come?",
+        "got it. what's been on your mind lately?"
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+}
+
+// --- REPORTING ---
+// Add a button in index.html:  <button onclick="reportChat()">Report</button>
+function reportChat() {
+    if (!currentRoomId) { alert("Nothing to report right now."); return; }
+    const reason = prompt("What's the problem? (harassment, sexual content, underage user, spam, other)");
+    if (!reason) return;
+    db.ref('reports').push({
+        room: currentRoomId,
+        reporter: userId,
+        reason: String(reason).slice(0, 200),
+        timestamp: Date.now()
+    });
+    alert("Thanks, your report was sent. Tap Next Stranger to move on.");
+}
+
+// --- UI ---
 function addMessage(text, side) {
     const div = document.createElement('div');
     div.className = `msg ${side}`;
-    div.innerText = text;
+    div.innerText = text;           // innerText (not innerHTML) keeps this XSS-safe
     chatBox.appendChild(div);
     chatBox.scrollTop = chatBox.scrollHeight;
     return div;
 }
 
 userInput.addEventListener("keypress", (e) => { if (e.key === "Enter") sendMessage(); });
+window.addEventListener('beforeunload', () => { leaveRoom(); });
 findMatch();
