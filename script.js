@@ -28,16 +28,17 @@ const userInput = document.getElementById('userInput');
 const statusText = document.getElementById('statusText');
 const girlNameDisplay = document.getElementById('girlName');
 
-// --- AGE GATE (replace with a proper modal + terms link later) ---
+// --- AGE GATE ---
 function ageGate() {
     try {
         if (localStorage.getItem('ageOk') === 'yes') return true;
     } catch (e) { /* storage blocked */ }
-    const ok = confirm("Stranger Chat is for adults (18+). Messages with strangers are not private, and you may be matched with an AI. Are you 18 or older and do you agree to be respectful?");
-    if (ok) {
+
+    const accepted = window.confirm("Stranger Chat is for adults 18+. Messages are not private and you may chat with an AI. Are you 18 or older and agree to follow the privacy and safety rules?");
+    if (accepted) {
         try { localStorage.setItem('ageOk', 'yes'); } catch (e) {}
     }
-    return ok;
+    return accepted;
 }
 
 // --- HELPERS ---
@@ -262,16 +263,20 @@ function buildLocalReply(message) {
 // --- REPORTING ---
 // Add a button in index.html:  <button onclick="reportChat()">Report</button>
 function reportChat() {
-    if (!currentRoomId) { alert("Nothing to report right now."); return; }
-    const reason = prompt("What's the problem? (harassment, sexual content, underage user, spam, other)");
+    if (!currentRoomId) { window.alert("Nothing to report right now."); return; }
+
+    const reasons = ["Harassment", "Sexual content", "Underage user", "Spam", "Other"];
+    const reason = window.prompt("Choose a reason:\n1 = Harassment\n2 = Sexual content\n3 = Underage user\n4 = Spam\n5 = Other");
     if (!reason) return;
+
+    const selected = reasons[Number(reason.trim()) - 1] || reasons[4];
     db.ref('reports').push({
-        room: currentRoomId,
+        room: String(currentRoomId).slice(0, 100),
         reporter: userId,
-        reason: String(reason).slice(0, 200),
+        reason: selected,
         timestamp: Date.now()
     });
-    alert("Thanks, your report was sent. Tap Next Stranger to move on.");
+    window.alert("Thanks. Your report was submitted. Tap Next Stranger to move on.");
 }
 
 // --- UI ---
@@ -284,6 +289,6 @@ function addMessage(text, side) {
     return div;
 }
 
-userInput.addEventListener("keypress", (e) => { if (e.key === "Enter") sendMessage(); });
+userInput.addEventListener("keydown", (event) => { if (event.key === "Enter") sendMessage(); });
 window.addEventListener('beforeunload', () => { leaveRoom(); });
 findMatch();
