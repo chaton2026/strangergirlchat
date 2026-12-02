@@ -1,0 +1,17 @@
+{
+  "name": "Stranger Chat",
+  "short_name": "Stranger",
+  "description": "An adult 18+ stranger chat experience.",
+  "id": "/strangergirlchat/",
+  "start_url": "/strangergirlchat/",
+  "scope": "/strangergirlchat/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fecfef",
+  "theme_color": "#6c5ce7",
+  "categories": ["social", "entertainment"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
