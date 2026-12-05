@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="description" content="An adult 18+ stranger chat experience with human matching and clearly labeled AI personas.">
+    <meta name="description" content="An adult 18+ stranger chat experience with human matching and clearly labeled AI fallback.">
     <meta name="theme-color" content="#6c5ce7">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,65 +12,86 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
-    <link rel="stylesheet" href="style.css">
     <title>Stranger Chat</title>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0; padding: 0; background: linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%);
+            min-height: 100vh; min-height: 100dvh; display: flex; justify-content: center; align-items: center;
+            overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+
+        .bubbles { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+        .bubble { position: absolute; bottom: -100px; width: 40px; height: 40px; background: rgba(255, 255, 255, 0.3); border-radius: 50%; animation: rise 10s infinite ease-in; }
+        @keyframes rise {
+            0% { bottom: -100px; transform: translateX(0); opacity: 0.5; }
+            50% { transform: translateX(80px); opacity: 0.8; }
+            100% { bottom: 100vh; transform: translateX(-40px); opacity: 0; }
+        }
+
+        .container {
+            width: 95%; height: 90vh; height: 90dvh; max-width: 450px;
+            background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px);
+            border-radius: 30px; border: 1px solid rgba(255, 255, 255, 0.3);
+            display: flex; flex-direction: column; padding: 25px; z-index: 10; position: relative;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+        }
+
+        h2 { text-align: center; color: white; margin-top: 0; margin-bottom: 5px; font-size: 26px; }
+        #statusText { text-align: center; color: white; font-size: 12px; margin-bottom: 20px; opacity: 0.9; }
+
+        #chatBox {
+            flex: 1; overflow-y: auto; background: rgba(255, 255, 255, 0.1);
+            border-radius: 20px; padding: 15px; margin-bottom: 15px;
+            display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth;
+        }
+
+        .msg { padding: 12px 16px; border-radius: 20px; max-width: 85%; font-size: 15px; line-height: 1.4; }
+        .typing { opacity: 0.65; font-style: italic; }
+        .user { align-self: flex-end; background: #6c5ce7; color: white; border-bottom-right-radius: 4px; }
+        .bot { align-self: flex-start; background: white; color: #333; border-bottom-left-radius: 4px; }
+
+        .input-area { display: flex; gap: 10px; margin-bottom: 10px; }
+        input { flex: 1; min-width: 0; padding: 14px 20px; border: none; border-radius: 30px; outline: none; font-size: 16px; }
+        button#sendBtn { width: 50px; height: 50px; flex: 0 0 50px; border: none; border-radius: 50%; background: #6c5ce7; color: white; font-size: 18px; cursor: pointer; }
+        .action-row { display: flex; gap: 8px; }
+        .action-btn { flex: 1; padding: 12px 8px; border: none; border-radius: 20px; background: rgba(255, 255, 255, 0.3); color: white; font-weight: bold; cursor: pointer; }
+        .action-btn.secondary { flex: 0 0 auto; background: rgba(108, 92, 231, 0.72); }
+        .privacy-link { display: block; margin-top: 8px; text-align: center; color: white; font-size: 12px; }
+        button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+
+        @media (max-height: 600px) {
+            .container { height: 100dvh; width: 100%; max-width: none; border-radius: 0; padding: 12px; }
+        }
+    </style>
 </head>
 <body>
-    <main class="app-shell">
-        <header class="chat-header">
-            <div class="identity">
-                <div class="avatar" id="profileAvatar" aria-hidden="true">S</div>
-                <div class="identity-copy">
-                    <h1 id="girlName">Stranger</h1>
-                    <div class="presence" id="statusText" role="status" aria-live="polite">
-                        <span class="presence-dot"></span>
-                        <span id="statusCopy">Searching...</span>
-                    </div>
-                </div>
-            </div>
-            <button class="icon-btn" id="menuBtn" type="button" aria-label="Chat options">•••</button>
-        </header>
+    <div class="bubbles" aria-hidden="true">
+        <div class="bubble" style="left: 10%;"></div>
+        <div class="bubble" style="left: 40%; width: 20px;"></div>
+        <div class="bubble" style="left: 75%; width: 60px;"></div>
+    </div>
 
-        <section class="persona-panel" id="personaPanel" aria-label="Choose an AI persona">
-            <div class="persona-heading">
-                <span>Chat with AI</span>
-                <span class="ai-label">Clearly labeled</span>
-            </div>
-            <div class="persona-list" id="personaList">
-                <button class="persona-card" type="button" data-persona="Aanya">
-                    <span class="persona-avatar aanya">A</span><span>Aanya</span>
-                </button>
-                <button class="persona-card" type="button" data-persona="Riya">
-                    <span class="persona-avatar riya">R</span><span>Riya</span>
-                </button>
-                <button class="persona-card" type="button" data-persona="Zara">
-                    <span class="persona-avatar zara">Z</span><span>Zara</span>
-                </button>
-            </div>
-        </section>
+    <main class="container">
+        <h2 id="girlName">Chat</h2>
+        <div id="statusText" role="status" aria-live="polite">searching...</div>
 
-        <section id="chatBox" class="chat-box" role="log" aria-live="polite" aria-label="Chat messages"></section>
+        <div id="chatBox" role="log" aria-live="polite" aria-label="Chat messages"></div>
 
-        <footer class="composer-wrap">
-            <div class="typing-status" id="typingStatus" aria-live="polite"></div>
-            <div class="composer">
-                <label class="sr-only" for="userInput">Message</label>
-                <input type="text" id="userInput" placeholder="Type a message..." autocomplete="off" maxlength="500">
-                <button id="sendBtn" type="button" aria-label="Send message">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 9.5 14.5M21 3l-7 18-4.5-6.5L3 10l18-7Z"/></svg>
-                </button>
-            </div>
-            <nav class="action-row" aria-label="Chat actions">
-                <button class="action-btn" type="button" onclick="findMatch()">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.34-5.66M20 4v7h-7"/></svg>
-                    Next
-                </button>
-                <button class="action-btn secondary" type="button" onclick="reportChat()">Report</button>
-                <a class="privacy-btn" href="privacy.html">Privacy</a>
-            </nav>
-        </footer>
+        <div class="input-area">
+            <label for="userInput" style="position:absolute;left:-10000px">Message</label>
+            <input type="text" id="userInput" placeholder="Type here..." autocomplete="off" maxlength="500">
+            <button id="sendBtn" type="button" onclick="sendMessage()" aria-label="Send message">➤</button>
+        </div>
+
+        <div class="action-row">
+            <button class="action-btn" type="button" onclick="findMatch()">Next Stranger</button>
+            <button class="action-btn secondary" type="button" onclick="reportChat()">Report</button>
+        </div>
+        <a class="privacy-link" href="privacy.html">Privacy</a>
     </main>
 
     <script src="script.js"></script>
