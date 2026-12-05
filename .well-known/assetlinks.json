@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.chaton2026.strangerchat",
+      "sha256_cert_fingerprints": [
+        "2D504A049B23CF18D2C9518BEB295F60C3E811D93EDACE0658D0678F1E0593FB"
+      ]
+    }
+  }
+]
