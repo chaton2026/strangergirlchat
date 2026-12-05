@@ -12,7 +12,12 @@ const MAX_MESSAGE_LEN = 500;
 const MIN_SEND_GAP_MS = 400;
 
 const userId = "user_" + Math.floor(Math.random() * 1e9);
-const AI_PERSONAS = ["Aanya", "Riya", "Zara"];
+const AI_PERSONAS = [
+    { name: "Aanya", profile: "Calm, curious, and easy to talk to" },
+    { name: "Riya", profile: "Playful, friendly, and upbeat" },
+    { name: "Zara", profile: "Creative, confident, and thoughtful" }
+];
+let selectedPersona = null;
 
 let session = 0;              // bumps on every new search; stale callbacks check it
 let currentRoomId = null;
@@ -125,9 +130,16 @@ function findMatch() {
 function startAIChat(mySession) {
     if (mySession !== session) return;
     isAI = true;
-    const name = AI_PERSONAS[Math.floor(Math.random() * AI_PERSONAS.length)];
+    const persona = selectedPersona || AI_PERSONAS[Math.floor(Math.random() * AI_PERSONAS.length)];
     currentRoomId = "ai_" + userId;
-    girlNameDisplay.innerText = name + " (AI)";
+    girlNameDisplay.innerText = persona.name + " (AI)";
+    const avatar = document.getElementById('profileAvatar');
+    avatar.innerText = persona.name.charAt(0);
+    avatar.style.background = persona.name === 'Riya'
+        ? 'linear-gradient(135deg,#ff8798,#ffb36b)' 
+        : persona.name === 'Zara'
+            ? 'linear-gradient(135deg,#5ea7ff,#7357d7)' 
+            : 'linear-gradient(135deg,#ff9a9e,#6c5ce7)';
     statusText.innerText = "No one else is online right now. You're chatting with an AI.";
     addMessage("Heads up: I'm an AI, not a real person. Nobody else was online, so I'm happy to chat if you are. Tap Next Stranger to look for a human again.", 'bot');
     addMessage("hey 🙂 what's up?", 'bot');
@@ -289,6 +301,46 @@ function addMessage(text, side) {
     return div;
 }
 
+function setStatus(copy) {
+    const statusCopy = document.getElementById('statusCopy');
+    if (statusCopy) {
+        statusCopy.innerText = copy;
+    } else {
+        statusText.innerText = copy;
+    }
+}
+
+function setTyping(isTyping, name) {
+    const typingStatus = document.getElementById('typingStatus');
+    if (!typingStatus) return;
+    typingStatus.innerText = isTyping ? `${name || 'Stranger'} is typing...` : '';
+    typingStatus.classList.toggle('visible', isTyping);
+}
+
 userInput.addEventListener("keydown", (event) => { if (event.key === "Enter") sendMessage(); });
 window.addEventListener('beforeunload', () => { leaveRoom(); });
 findMatch();
+
+// --- AI PERSONA SELECTION ---
+function selectPersona(personaName) {
+    selectedPersona = AI_PERSONAS.find(persona => persona.name === personaName) || null;
+    document.querySelectorAll('.persona-card').forEach(card => {
+        card.classList.toggle('active', card.dataset.persona === personaName);
+    });
+    if (selectedPersona) {
+        girlNameDisplay.innerText = selectedPersona.name + " (AI)";
+        const avatar = document.getElementById('profileAvatar');
+        avatar.innerText = selectedPersona.name.charAt(0);
+        avatar.style.background = personaName === 'Riya'
+            ? 'linear-gradient(135deg,#ff8798,#ffb36b)' 
+            : personaName === 'Zara'
+                ? 'linear-gradient(135deg,#5ea7ff,#7357d7)' 
+                : 'linear-gradient(135deg,#ff9a9e,#6c5ce7)';
+        statusText.querySelector('#statusCopy').innerText = "AI persona selected";
+    }
+}
+
+document.querySelectorAll('.persona-card').forEach(card => {
+    card.addEventListener('click', () => selectPersona(card.dataset.persona));
+});
+document.getElementById('sendBtn')?.addEventListener('click', sendMessage);
