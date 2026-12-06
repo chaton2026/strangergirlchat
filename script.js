@@ -134,12 +134,14 @@ function startAIChat(mySession) {
     currentRoomId = "ai_" + userId;
     girlNameDisplay.innerText = persona.name + " (AI)";
     const avatar = document.getElementById('profileAvatar');
-    avatar.innerText = persona.name.charAt(0);
-    avatar.style.background = persona.name === 'Riya'
-        ? 'linear-gradient(135deg,#ff8798,#ffb36b)' 
-        : persona.name === 'Zara'
-            ? 'linear-gradient(135deg,#5ea7ff,#7357d7)' 
-            : 'linear-gradient(135deg,#ff9a9e,#6c5ce7)';
+    if (avatar) {
+        avatar.innerText = persona.name.charAt(0);
+        avatar.style.background = persona.name === 'Riya'
+            ? 'linear-gradient(135deg,#ff8798,#ffb36b)'
+            : persona.name === 'Zara'
+                ? 'linear-gradient(135deg,#5ea7ff,#7357d7)'
+                : 'linear-gradient(135deg,#ff9a9e,#6c5ce7)';
+    }
     statusText.innerText = "No one else is online right now. You're chatting with an AI.";
     addMessage("Heads up: I'm an AI, not a real person. Nobody else was online, so I'm happy to chat if you are. Tap Next Stranger to look for a human again.", 'bot');
     addMessage("hey 🙂 what's up?", 'bot');
@@ -332,9 +334,9 @@ function selectPersona(personaName) {
         const avatar = document.getElementById('profileAvatar');
         avatar.innerText = selectedPersona.name.charAt(0);
         avatar.style.background = personaName === 'Riya'
-            ? 'linear-gradient(135deg,#ff8798,#ffb36b)' 
+            ? 'linear-gradient(135deg,#ff8798,#ffb36b)'
             : personaName === 'Zara'
-                ? 'linear-gradient(135deg,#5ea7ff,#7357d7)' 
+                ? 'linear-gradient(135deg,#5ea7ff,#7357d7)'
                 : 'linear-gradient(135deg,#ff9a9e,#6c5ce7)';
         statusText.querySelector('#statusCopy').innerText = "AI persona selected";
     }
