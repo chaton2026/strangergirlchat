@@ -5,7 +5,12 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
 
-const AI_API_URL = 'https://stranger-chat-ai.sujaykumar20192019.workers.dev/';
+const AI_PERSONA_URLS = {
+    Aanya: 'https://stranger-aanya.sujaykumar20192019.workers.dev/',
+    Riya: 'https://stranger-riya.sujaykumar20192019.workers.dev/',
+    Zara: 'https://stranger-zara.sujaykumar20192019.workers.dev/',
+    Myra: 'https://stranger-myra.sujaykumar20192019.workers.dev/'
+};
 const WAIT_FOR_HUMAN_MS = 8000;
 const SLOT_STALE_MS = 30000;
 const MAX_MESSAGE_LEN = 500;
@@ -15,7 +20,8 @@ const userId = "user_" + Math.floor(Math.random() * 1e9);
 const AI_PERSONAS = [
     { name: "Aanya", profile: "Calm, curious, and easy to talk to" },
     { name: "Riya", profile: "Playful, friendly, and upbeat" },
-    { name: "Zara", profile: "Creative, confident, and thoughtful" }
+    { name: "Zara", profile: "Creative, confident, and thoughtful" },
+    { name: "Myra", profile: "Soft-spoken, shy, and empathetic" }
 ];
 let selectedPersona = null;
 
@@ -213,7 +219,7 @@ async function getAIReply(text) {
         reply = "I'm really sorry you're going through this, and I'm glad you said it out loud. I'm an AI, so I can't be the support you deserve right now. Please reach out to someone you trust or a local helpline (in India, Tele-MANAS is 14416). If you might act on these thoughts, please contact emergency services. I'm still here to listen.";
     } else {
         try {
-            const res = await fetchWithTimeout(AI_API_URL, {
+            const res = await fetchWithTimeout(AI_PERSONA_URLS[girlNameDisplay.innerText.replace(' (AI)', '')], {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
