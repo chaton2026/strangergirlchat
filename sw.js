@@ -1,4 +1,4 @@
-const CACHE = 'stranger-chat-v1';
+const CACHE = 'stranger-chat-v2';
 const BASE = '/strangergirlchat/';
 const APP_SHELL = [
   BASE,
